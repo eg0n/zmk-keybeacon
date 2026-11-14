@@ -36,6 +36,34 @@ This module implements **KBP 1.2** (service `AA440AA0-…`, layer + modifiers, t
 Connectivity and Battery characteristics from 1.1, plus the optional per-connection Host-Link
 characteristic added in 1.2).
 
+## What's new in 1.3 (eg0n fork, branch `feat/dongle-usb`)
+
+KBP 1.3 (protocol §16 in [eg0n/keybeacon](https://github.com/eg0n/keybeacon/tree/feat/usb-hid/protocol)),
+read by that fork's macOS app:
+
+- **Activity** characteristic `AA440AA5-…`: WPM, layer count, Caps Word and the host's Caps Lock.
+  `CONFIG_ZMK_KEYBEACON_ACTIVITY=y` (default `y`); WPM needs `CONFIG_ZMK_WPM=y`, Caps Lock
+  `CONFIG_ZMK_HID_INDICATORS=y`, and Caps Word a ZMK tree that raises
+  `zmk_caps_word_state_changed`.
+- **Open profiles**: Connectivity grows an eighth byte marking profiles with no bonded host.
+- **Dongles**: `CONFIG_ZMK_KEYBEACON_SPLIT_DONGLE=y` reports peripherals 0 and 1 as the left and
+  right halves. With [zmk-split-esb](https://github.com/eg0n/zmk-split-esb) the links come from its
+  link event.
+- **USB**: `CONFIG_ZMK_KEYBEACON_USB=y` adds a vendor HID interface (usage page `0xFFAA`) with the
+  same payloads, for a Mac that reaches the keyboard by USB. It needs
+  `CONFIG_USB_HID_DEVICE_COUNT=2`.
+
+A dongle's configuration, for example:
+
+```ini
+CONFIG_ZMK_KEYBEACON=y
+CONFIG_ZMK_KEYBEACON_SPLIT_DONGLE=y
+CONFIG_ZMK_KEYBEACON_USB=y
+CONFIG_USB_HID_DEVICE_COUNT=2
+CONFIG_ZMK_WPM=y
+CONFIG_ZMK_HID_INDICATORS=y
+```
+
 ## What's new in 1.2
 
 This release adds **one** optional, **read-only** GATT characteristic on the existing service
@@ -79,8 +107,9 @@ to its central `.conf`.
 | `zephyr/module.yml` | Declares the cmake + Kconfig entry points to Zephyr | **No** |
 | `CMakeLists.txt` | Module cmake entry; `include()`s `keybeacon.cmake` | No |
 | `keybeacon.c` | Shared GATT logic (service, read, change-detect, notify) | **No** |
+| `keybeacon_usb.c`, `keybeacon_usb.h` | KBP over USB HID (`CONFIG_ZMK_KEYBEACON_USB`) | No |
 | `keybeacon.cmake` | Guarded `zephyr_library` snippet (symbol + BLE + central) | No |
-| `Kconfig.keybeacon` | Declares `CONFIG_ZMK_KEYBEACON` plus sub-options `CONFIG_ZMK_KEYBEACON_CONNECTIVITY` / `CONFIG_ZMK_KEYBEACON_BATTERY` / `CONFIG_ZMK_KEYBEACON_HOST_LINK` (all bool; sub-options `default y`) | No |
+| `Kconfig.keybeacon` | Declares `CONFIG_ZMK_KEYBEACON` plus sub-options `CONFIG_ZMK_KEYBEACON_CONNECTIVITY` / `_BATTERY` / `_HOST_LINK` / `_ACTIVITY` (default `y`) and `_SPLIT_DONGLE` / `_USB` (default `n`) | No |
 | `CHANGELOG.md` | Semver history + versioning policy | No |
 
 ## Compatibility
