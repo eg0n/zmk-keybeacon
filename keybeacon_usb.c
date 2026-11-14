@@ -129,8 +129,9 @@ static int get_report_cb(const struct device *dev, struct usb_setup_packet *setu
     if (type != KBP_HID_REPORT_TYPE_FEATURE || !fill_report(feature_report, id)) {
         return -ENOTSUP;
     }
+    /* For a request to the host *len comes in as 0; the stack trims the reply to wLength. */
     *data = feature_report;
-    *len = MIN(*len, (int32_t)sizeof(feature_report));
+    *len = sizeof(feature_report);
     return 0;
 }
 
