@@ -34,7 +34,10 @@ from typing import Iterable
 try:
     import yaml
 except ImportError as e:  # pragma: no cover
-    print(f"error: pyyaml not available ({e}); install via scripts/requirements-dev.txt", file=sys.stderr)
+    print(
+        f"error: pyyaml not available ({e}); install via scripts/requirements-dev.txt",
+        file=sys.stderr,
+    )
     sys.exit(2)
 
 
@@ -79,7 +82,11 @@ def resolve_zmk_rev(zmk_root: Path) -> str:
             timeout=10,
         )
         return out.strip()
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+    except (
+        subprocess.CalledProcessError,
+        FileNotFoundError,
+        subprocess.TimeoutExpired,
+    ):
         return "<unknown>"
 
 
@@ -157,11 +164,9 @@ def render_banner_fail(
     lines.append(f"  Location expected:  {zmk_root}/app/include/{first.header}")
     lines.append(f"  Called from:        {first.used_in}")
     lines.append(
-        f"  Likely cause:       upstream ZMK renamed/removed this symbol after"
+        "  Likely cause:       upstream ZMK renamed/removed this symbol after"
     )
-    lines.append(
-        f"                      {upper_or_lower} (see ZMK main-HEAD history)."
-    )
+    lines.append(f"                      {upper_or_lower} (see ZMK main-HEAD history).")
 
     if len(missing) > 1:
         rest = ", ".join(f"`{m.name}`" for m in missing[1:])
@@ -169,7 +174,9 @@ def render_banner_fail(
         lines.append(f"Also missing: {rest} (see --verbose for details)")
 
     lines.append("")
-    lines.append("─── How to fix ─────────────────────────────────────────────────────────")
+    lines.append(
+        "─── How to fix ─────────────────────────────────────────────────────────"
+    )
     lines.append("")
     lines.append("Pick ONE of the following:")
     lines.append("")
@@ -185,14 +192,20 @@ def render_banner_fail(
     lines.append("      on ZMK main (see 'Current ZMK' sha above).")
     lines.append("")
     lines.append("[3] Opt out of the compatibility check (NOT RECOMMENDED — build may")
-    lines.append("    still fail with cryptic C errors, and runtime behaviour is undefined):")
+    lines.append(
+        "    still fail with cryptic C errors, and runtime behaviour is undefined):"
+    )
     lines.append("      In your prj.conf / <your_shield>.conf, add:")
     lines.append(f"          {escape_hatch}=y")
     lines.append("")
-    lines.append("─── Also ───────────────────────────────────────────────────────────────")
+    lines.append(
+        "─── Also ───────────────────────────────────────────────────────────────"
+    )
     lines.append("")
     lines.append("Please DO NOT disable individual characteristics in your .conf as a")
-    lines.append("workaround (e.g. CONFIG_ZMK_KEYBEACON_CHAR_CONNECTIVITY=n). That path")
+    lines.append(
+        "workaround (e.g. CONFIG_ZMK_KEYBEACON_CHAR_CONNECTIVITY=n). That path"
+    )
     lines.append("silently removes host-side features and masks the real issue.")
 
     return "\n".join(lines)
@@ -261,7 +274,9 @@ def _probe(compat: dict, zmk_root: Path) -> tuple[list[str], list[ProbeFailure]]
 # T021 main
 # ---------------------------------------------------------------------------
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0] if __doc__ else None
+    )
     default_compat = Path(__file__).resolve().parent.parent / "compatibility.yaml"
     parser.add_argument("--compat-file", type=Path, default=default_compat)
     parser.add_argument("--zmk-root", type=Path, required=True)
@@ -292,7 +307,9 @@ def main() -> int:
 
     if args.allow_incompat:
         warn = render_banner_warn(compat, current_sha, failures)
-        print(f"STATUS: {render_status_ok(compat, current_sha).replace(' ✓', ' (bypassed)')}")
+        print(
+            f"STATUS: {render_status_ok(compat, current_sha).replace(' ✓', ' (bypassed)')}"
+        )
         print(f"DEFINES: {defines_line}")
         # emit WARN as a multi-line field; cmake side joins with newline
         print("WARN:")

@@ -53,13 +53,7 @@ def test_apply_to_readme_raises_when_markers_missing() -> None:
 
 
 def test_apply_to_readme_idempotent() -> None:
-    original = (
-        "pre\n"
-        f"{urt.BEGIN}\n"
-        "existing\n"
-        f"{urt.END}\n"
-        "post"
-    )
+    original = "pre\n" f"{urt.BEGIN}\n" "existing\n" f"{urt.END}\n" "post"
     body = "\n| x | y |\n"
     once = urt.apply_to_readme(original, body)
     twice = urt.apply_to_readme(once, body)
@@ -70,11 +64,12 @@ def test_live_readme_check_mode_passes() -> None:
     """The committed README must stay in sync with the current compat yaml,
     assuming no new tag is being staged."""
     import subprocess
+
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--check", "--pending-tag", "v1.1.4"],
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, (
-        f"README out of sync: stdout={result.stdout} stderr={result.stderr}"
-    )
+    assert (
+        result.returncode == 0
+    ), f"README out of sync: stdout={result.stdout} stderr={result.stderr}"

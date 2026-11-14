@@ -45,9 +45,9 @@ def test_real_manifest_passes() -> None:
     real used_in files to exist — this is the case in a normal checkout)."""
     real = MODULE_ROOT / "compatibility.yaml"
     result = _run(real)
-    assert result.returncode == 0, (
-        f"real manifest failed: stdout={result.stdout} stderr={result.stderr}"
-    )
+    assert (
+        result.returncode == 0
+    ), f"real manifest failed: stdout={result.stdout} stderr={result.stderr}"
     assert "manifest OK" in result.stdout
 
 
@@ -68,6 +68,6 @@ def test_broken_fixture_exits_with_correct_code(
         f"{fixture}: expected exit {expected_rc}, got {result.returncode}; "
         f"stdout={result.stdout} stderr={result.stderr}"
     )
-    assert must_contain in result.stderr, (
-        f"{fixture}: stderr should contain {must_contain!r}, got {result.stderr!r}"
-    )
+    assert (
+        must_contain in result.stderr
+    ), f"{fixture}: stderr should contain {must_contain!r}, got {result.stderr!r}"

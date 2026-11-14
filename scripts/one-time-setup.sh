@@ -9,11 +9,8 @@
 
 set -euo pipefail
 
-# -----------------------------------------------------------------------
-# 1. GitHub label for the compat matrix issue bot (used by
-#    .github/workflows/zmk-main-compat.yml's file-issue-on-main-break job).
-#    The label name must match compatibility.yaml:ci.on_schedule_failure.issue_label.
-# -----------------------------------------------------------------------
+# 1. The label zmk-main-compat.yml's file-issue-on-main-break job files under; it must match
+#    compatibility.yaml's ci.on_schedule_failure.issue_label.
 echo "[1/1] creating GitHub label 'compat-break' …"
 gh label create compat-break \
     --color d73a4a \

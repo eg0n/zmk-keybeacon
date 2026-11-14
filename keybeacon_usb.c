@@ -25,10 +25,10 @@ BUILD_ASSERT(CONFIG_USB_HID_DEVICE_COUNT >= 2,
              "ZMK_KEYBEACON_USB needs its own HID interface: set CONFIG_USB_HID_DEVICE_COUNT=2");
 
 #define KBP_USB_USAGE_PAGE 0xFFAA
-#define KBP_USB_USAGE      0x44
-#define KBP_USB_BODY_LEN   15
+#define KBP_USB_USAGE 0x44
+#define KBP_USB_BODY_LEN 15
 #define KBP_USB_REPORT_LEN (1 + KBP_USB_BODY_LEN)
-#define KBP_USB_REPORTS    4
+#define KBP_USB_REPORTS 4
 
 BUILD_ASSERT(KBP_USB_REPORT_LEN <= CONFIG_HID_INTERRUPT_EP_MPS,
              "a KBP report must fit one HID interrupt packet");
@@ -157,5 +157,5 @@ static int kbp_usb_init(void) {
     return 0;
 }
 
-/* Before ZMK enables USB (ZMK_USB_INIT_PRIORITY), as every HID interface must be registered first. */
+/* Before ZMK enables USB, as every HID interface must be registered by then. */
 SYS_INIT(kbp_usb_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

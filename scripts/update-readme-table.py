@@ -37,7 +37,9 @@ def list_tags(repo_root: Path) -> list[str]:
     """Return v* tags sorted by creator date (oldest first)."""
     out = subprocess.check_output(
         [
-            "git", "-C", str(repo_root),
+            "git",
+            "-C",
+            str(repo_root),
             "for-each-ref",
             "--sort=creatordate",
             "--format=%(refname:short)",
@@ -64,8 +66,9 @@ def read_compat_at_tag(repo_root: Path, tag: str) -> dict | None:
         return None
 
 
-def render_table(repo_root: Path, pending_tag: str | None = None,
-                 pending_compat: dict | None = None) -> str:
+def render_table(
+    repo_root: Path, pending_tag: str | None = None, pending_compat: dict | None = None
+) -> str:
     """Render the markdown table body (no markers).
 
     pending_tag/pending_compat allow previewing an unreleased tag + its
@@ -121,7 +124,9 @@ def main() -> int:
     here = Path(__file__).resolve().parent
     module_root = here.parent
 
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0] if __doc__ else None
+    )
     parser.add_argument("--readme", type=Path, default=module_root / "README.md")
     parser.add_argument("--repo-root", type=Path, default=module_root)
     parser.add_argument(
@@ -133,7 +138,7 @@ def main() -> int:
         "--pending-tag",
         default=None,
         help="Treat this (unreleased) tag as if it were present, using the "
-             "working-tree compatibility.yaml as its manifest.",
+        "working-tree compatibility.yaml as its manifest.",
     )
     args = parser.parse_args()
 

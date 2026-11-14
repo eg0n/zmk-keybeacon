@@ -20,7 +20,6 @@ Consumed by:
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import subprocess
 import sys
@@ -29,13 +28,19 @@ from pathlib import Path
 try:
     import yaml
 except ImportError as e:  # pragma: no cover - fail-closed when dep missing
-    print(f"error: pyyaml not available ({e}); install via scripts/requirements-dev.txt", file=sys.stderr)
+    print(
+        f"error: pyyaml not available ({e}); install via scripts/requirements-dev.txt",
+        file=sys.stderr,
+    )
     sys.exit(2)
 
 try:
     import jsonschema
 except ImportError as e:  # pragma: no cover
-    print(f"error: jsonschema not available ({e}); install via scripts/requirements-dev.txt", file=sys.stderr)
+    print(
+        f"error: jsonschema not available ({e}); install via scripts/requirements-dev.txt",
+        file=sys.stderr,
+    )
     sys.exit(2)
 
 
@@ -56,12 +61,19 @@ def layer_1_yaml_load(path: Path) -> dict:
         sys.exit(EXIT_L1_SYNTAX)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
-        loc = f"line {mark.line + 1} col {mark.column + 1}" if mark else "unknown location"
+        loc = (
+            f"line {mark.line + 1} col {mark.column + 1}"
+            if mark
+            else "unknown location"
+        )
         print(f"error [L1 YAML syntax] at {loc}: {exc}", file=sys.stderr)
         sys.exit(EXIT_L1_SYNTAX)
 
     if not isinstance(data, dict):
-        print(f"error [L1]: root of {path} must be a mapping, got {type(data).__name__}", file=sys.stderr)
+        print(
+            f"error [L1]: root of {path} must be a mapping, got {type(data).__name__}",
+            file=sys.stderr,
+        )
         sys.exit(EXIT_L1_SYNTAX)
     return data
 
@@ -79,7 +91,11 @@ def layer_2_schema(data: dict, schema_path: Path) -> None:
     errors = sorted(validator.iter_errors(data), key=lambda e: list(e.path))
     if errors:
         for err in errors:
-            pointer = "/" + "/".join(str(p) for p in err.absolute_path) if err.absolute_path else "/"
+            pointer = (
+                "/" + "/".join(str(p) for p in err.absolute_path)
+                if err.absolute_path
+                else "/"
+            )
             print(f"error [L2 schema] at {pointer}: {err.message}", file=sys.stderr)
         sys.exit(EXIT_L2_SCHEMA)
 
@@ -120,7 +136,15 @@ def layer_3_semantic(
     if check_git_tag:
         try:
             tag = subprocess.check_output(
-                ["git", "-C", str(module_root), "describe", "--exact-match", "--tags", "HEAD"],
+                [
+                    "git",
+                    "-C",
+                    str(module_root),
+                    "describe",
+                    "--exact-match",
+                    "--tags",
+                    "HEAD",
+                ],
                 stderr=subprocess.STDOUT,
                 text=True,
             ).strip()
@@ -169,7 +193,9 @@ def layer_3_semantic(
     kconfig_file = module_root / "Kconfig.keybeacon"
     if kconfig_file.exists():
         kc_text = kconfig_file.read_text(encoding="utf-8", errors="replace")
-        if not re.search(rf"^\s*config\s+{re.escape(kconfig_symbol)}\s*$", kc_text, re.MULTILINE):
+        if not re.search(
+            rf"^\s*config\s+{re.escape(kconfig_symbol)}\s*$", kc_text, re.MULTILINE
+        ):
             errors.append(
                 f"[L3 rule 6] escape_hatch.kconfig={hatch_name} but 'config {kconfig_symbol}' "
                 f"not declared in {kconfig_file}"
@@ -184,7 +210,9 @@ def layer_3_semantic(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0] if __doc__ else None
+    )
     parser.add_argument(
         "--compat-file",
         type=Path,

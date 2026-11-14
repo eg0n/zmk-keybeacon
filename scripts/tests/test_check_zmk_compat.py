@@ -107,6 +107,7 @@ def test_banner_matches_fixture_missing() -> None:
         )
     r = _run("zmk-missing")
     assert r.returncode == 2
+
     # Strip lines that embed an absolute path (varies per checkout) and the
     # dynamic "Current ZMK: <sha> (<path>)" line (sha + path vary).
     def _normalize(lines):
@@ -121,18 +122,17 @@ def test_banner_matches_fixture_missing() -> None:
         return kept
 
     actual_lines = _normalize(r.stderr.splitlines())
-    expected_lines = _normalize(EXPECTED_BANNER.read_text(encoding="utf-8").splitlines())
-    assert actual_lines == expected_lines, (
-        "banner drift detected; diff:\n"
-        + "\n".join(
-            f"  {t} {ln}"
-            for t, ln in zip(
-                ["-", "+"],
-                [
-                    "\n".join(expected_lines),
-                    "\n".join(actual_lines),
-                ],
-            )
+    expected_lines = _normalize(
+        EXPECTED_BANNER.read_text(encoding="utf-8").splitlines()
+    )
+    assert actual_lines == expected_lines, "banner drift detected; diff:\n" + "\n".join(
+        f"  {t} {ln}"
+        for t, ln in zip(
+            ["-", "+"],
+            [
+                "\n".join(expected_lines),
+                "\n".join(actual_lines),
+            ],
         )
     )
 

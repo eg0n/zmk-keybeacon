@@ -71,11 +71,9 @@ jobs:
       - run: python3 -m pytest scripts/tests/
 
   symbol-probe:
-    # feature 003 US2 本质 —— 只做 symbol 层面的 compat 检查。不跑完整
-    # west build（那是用户 config 的事，键盘种类太多，不属于本 feature）。
-    # check_zmk_compat.py 读 compatibility.yaml 的 required_symbols，在
-    # 真实 ZMK clone 的 header 里 grep 这些符号；缺失即 exit 2 + fail-fast
-    # banner，CMake 层已经复用同一个脚本。
+    # Symbol-level compat only: check_zmk_compat.py looks for compatibility.yaml's
+    # required_symbols in a real ZMK clone's headers, as the CMake check does. Full
+    # west builds are left to keyboard configs.
     needs: validate-manifest
     runs-on: ubuntu-latest
     strategy:
@@ -177,7 +175,9 @@ def main() -> int:
     default_compat = module_root / "compatibility.yaml"
     default_workflow = module_root / ".github" / "workflows" / "zmk-main-compat.yml"
 
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0] if __doc__ else None
+    )
     parser.add_argument("--compat-file", type=Path, default=default_compat)
     parser.add_argument("--out", type=Path, default=default_workflow)
     parser.add_argument(
@@ -194,7 +194,9 @@ def main() -> int:
 
     if args.check:
         if not args.out.exists():
-            print(f"error [regen_ci --check]: {args.out} does not exist", file=sys.stderr)
+            print(
+                f"error [regen_ci --check]: {args.out} does not exist", file=sys.stderr
+            )
             return 1
         actual = args.out.read_text(encoding="utf-8")
         if actual == rendered:
