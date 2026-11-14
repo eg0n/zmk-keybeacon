@@ -63,6 +63,19 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk/events/wpm_state_changed.h>
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY) && IS_ENABLED(CONFIG_ZMK_HID_INDICATORS)
+#include <zmk/hid_indicators.h>
+#include <zmk/events/hid_indicators_changed.h>
+#include <zmk/events/endpoint_changed.h>
+#include <dt-bindings/zmk/hid_indicators.h>
+#endif
+
+/* Upstream ZMK has no caps-word event; a ZMK tree or module that adds one gets its state reported. */
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY) && __has_include(<zmk/events/caps_word_state_changed.h>)
+#include <zmk/events/caps_word_state_changed.h>
+#define KBP_HAS_CAPS_WORD_EVENT 1
+#endif
+
 #include "keybeacon_usb.h"
 
 /* ================================================================== */
@@ -240,12 +253,13 @@ struct __packed conn_payload {
     uint8_t split_link_flags;
     uint8_t output_endpoint;
     uint8_t charging_flags;
+    uint8_t open_profiles; /* KBP 1.3: bit n = profile n+1 has no bond */
 };
-BUILD_ASSERT(sizeof(struct conn_payload) == 7,
-             "KBP 1.1 §14.3.1: Connectivity payload must be 7 bytes");
+BUILD_ASSERT(sizeof(struct conn_payload) == 8,
+             "KBP 1.3 §14.3.1: Connectivity payload is 8 bytes");
 
-static uint8_t conn_payload_cache[7];
-static uint8_t conn_payload_buf[7];
+static uint8_t conn_payload_cache[8];
+static uint8_t conn_payload_buf[8];
 
 static void conn_build_payload(uint8_t *buf) {
     uint8_t host_state = 0;
@@ -321,6 +335,15 @@ static void conn_build_payload(uint8_t *buf) {
     buf[4] = split_link;
     buf[5] = output_endpoint;
     buf[6] = 0; /* charging_flags: 0 in v1.1.0 */
+
+    /* KBP 1.3: which profiles are open (no host bonded), for the first eight. */
+    uint8_t open_profiles = 0;
+    for (int i = 0; i < MIN(ZMK_BLE_PROFILE_COUNT, 8); i++) {
+        if (zmk_ble_profile_is_open(i)) {
+            open_profiles |= BIT(i);
+        }
+    }
+    buf[7] = open_profiles;
 }
 
 static ssize_t conn_read(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
@@ -449,13 +472,19 @@ static ssize_t link_slot_read(struct bt_conn *conn, const struct bt_gatt_attr *a
 #endif /* CONFIG_ZMK_KEYBEACON_HOST_LINK */
 
 /* ================================================================== */
-/* AA5 Activity characteristic (KBP 1.3): [wpm, layer_count]           */
+/* AA5 Activity characteristic (KBP 1.3): [wpm, layer_count, flags]    */
 /* ================================================================== */
 
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY)
 
-static uint8_t activity_payload_cache[2];
-static uint8_t activity_payload_buf[2];
+#define KBP_ACTIVITY_CAPS_WORD BIT(0)
+#define KBP_ACTIVITY_CAPS_LOCK BIT(1)
+
+static uint8_t activity_payload_cache[3];
+static uint8_t activity_payload_buf[3];
+#ifdef KBP_HAS_CAPS_WORD_EVENT
+static bool caps_word_active;
+#endif
 
 static void activity_build_payload(uint8_t *buf) {
 #if IS_ENABLED(CONFIG_ZMK_WPM)
@@ -464,6 +493,20 @@ static void activity_build_payload(uint8_t *buf) {
     buf[0] = 255; /* no WPM in this build */
 #endif
     buf[1] = (uint8_t)MIN(ZMK_KEYMAP_LAYERS_LEN, 255);
+
+    uint8_t flags = 0;
+#ifdef KBP_HAS_CAPS_WORD_EVENT
+    if (caps_word_active) {
+        flags |= KBP_ACTIVITY_CAPS_WORD;
+    }
+#endif
+#if IS_ENABLED(CONFIG_ZMK_HID_INDICATORS)
+    /* The host's own Caps Lock LED, for whichever host the keyboard is typing to. */
+    if (zmk_hid_indicators_get_current_profile() & HID_INDICATOR_CAPS_LOCK) {
+        flags |= KBP_ACTIVITY_CAPS_LOCK;
+    }
+#endif
+    buf[2] = flags;
 }
 
 static ssize_t activity_read(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
@@ -709,14 +752,28 @@ static void activity_update_and_notify(void) {
     kbp_usb_notify(KBP_USB_REPORT_ACTIVITY);
 }
 
-#if IS_ENABLED(CONFIG_ZMK_WPM)
 static int activity_cb(const zmk_event_t *eh) {
+#ifdef KBP_HAS_CAPS_WORD_EVENT
+    const struct zmk_caps_word_state_changed *cw = as_zmk_caps_word_state_changed(eh);
+    if (cw != NULL) {
+        caps_word_active = cw->active;
+    }
+#endif
     activity_update_and_notify();
     return ZMK_EV_EVENT_BUBBLE;
 }
 
 ZMK_LISTENER(activity_listener, activity_cb);
+#if IS_ENABLED(CONFIG_ZMK_WPM)
 ZMK_SUBSCRIPTION(activity_listener, zmk_wpm_state_changed);
+#endif
+#ifdef KBP_HAS_CAPS_WORD_EVENT
+ZMK_SUBSCRIPTION(activity_listener, zmk_caps_word_state_changed);
+#endif
+#if IS_ENABLED(CONFIG_ZMK_HID_INDICATORS)
+/* The current host's LEDs change with its own reports and with the endpoint. */
+ZMK_SUBSCRIPTION(activity_listener, zmk_hid_indicators_changed);
+ZMK_SUBSCRIPTION(activity_listener, zmk_endpoint_changed);
 #endif
 
 #endif /* CONFIG_ZMK_KEYBEACON_ACTIVITY */

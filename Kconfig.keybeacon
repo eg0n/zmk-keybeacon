@@ -45,9 +45,10 @@ config ZMK_KEYBEACON_ACTIVITY
     depends on ZMK_KEYBEACON
     default y
     help
-      Emit [wpm, layer_count]: words per minute from ZMK_WPM (255 without it)
-      and the keymap's layer count, for hosts that draw a WPM meter and one
-      mark per layer. Notified when either changes.
+      Emit [wpm, layer_count, flags]: words per minute from ZMK_WPM (255
+      without it), the keymap's layer count, and flags for Caps Word (bit 0,
+      when the ZMK tree raises zmk_caps_word_state_changed) and the host's
+      Caps Lock LED (bit 1, with ZMK_HID_INDICATORS). Notified on change.
 
 config ZMK_KEYBEACON_SPLIT_DONGLE
     bool "The central is a dongle: report peripherals 0 and 1 as the halves"
