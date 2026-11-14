@@ -21,7 +21,14 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # Locate ZMK root. ZEPHYR_BASE is set by Zephyr before this file runs.
 if(NOT DEFINED ZMK_ROOT)
-    set(ZMK_ROOT "${ZEPHYR_BASE}/../zmk" CACHE PATH "Path to the ZMK source tree")
+    # The application being built is ZMK's app/, wherever west put Zephyr: beside ZMK in a
+    # west workspace, or inside the ZMK checkout (zmk/zephyr) as in `west init -l app`.
+    if(EXISTS "${APPLICATION_SOURCE_DIR}/include/zmk")
+        get_filename_component(_zmk_root "${APPLICATION_SOURCE_DIR}/.." ABSOLUTE)
+    else()
+        set(_zmk_root "${ZEPHYR_BASE}/../zmk")
+    endif()
+    set(ZMK_ROOT "${_zmk_root}" CACHE PATH "Path to the ZMK source tree")
 endif()
 
 set(_compat_module_root "${CMAKE_CURRENT_LIST_DIR}/..")

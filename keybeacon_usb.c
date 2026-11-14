@@ -1,0 +1,159 @@
+/*
+ * Copyright (c) 2026 The TOTEM ZMK Contributors
+ * SPDX-License-Identifier: MIT
+ *
+ * KBP over USB HID (KBP 1.3 §16). Each report is the report ID and 15 bytes: the payload's
+ * length, the payload, then zeros. That fits the HID interrupt endpoint's 16-byte packets, which
+ * ZMK's keyboard interface shares, so the AA1 layer name is cut to 12 bytes here.
+ */
+
+#include <zephyr/kernel.h>
+#include <zephyr/init.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/usb/usb_device.h>
+#include <zephyr/usb/class/usb_hid.h>
+#include <zephyr/logging/log.h>
+#include <string.h>
+
+#include <zmk/usb.h>
+
+#include "keybeacon_usb.h"
+
+LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+
+BUILD_ASSERT(CONFIG_USB_HID_DEVICE_COUNT >= 2,
+             "ZMK_KEYBEACON_USB needs its own HID interface: set CONFIG_USB_HID_DEVICE_COUNT=2");
+
+#define KBP_USB_USAGE_PAGE 0xFFAA
+#define KBP_USB_USAGE      0x44
+#define KBP_USB_BODY_LEN   15
+#define KBP_USB_REPORT_LEN (1 + KBP_USB_BODY_LEN)
+#define KBP_USB_REPORTS    3
+
+BUILD_ASSERT(KBP_USB_REPORT_LEN <= CONFIG_HID_INTERRUPT_EP_MPS,
+             "a KBP report must fit one HID interrupt packet");
+
+#define KBP_USB_REPORT(id)                                                                         \
+    HID_REPORT_ID(id), HID_USAGE(id), HID_INPUT(0x02), HID_USAGE(id), HID_FEATURE(0x02)
+
+static const uint8_t kbp_report_desc[] = {
+    HID_ITEM(HID_ITEM_TAG_USAGE_PAGE, HID_ITEM_TYPE_GLOBAL, 2),
+    (KBP_USB_USAGE_PAGE & 0xFF),
+    (KBP_USB_USAGE_PAGE >> 8),
+    HID_USAGE(KBP_USB_USAGE),
+    HID_COLLECTION(HID_COLLECTION_APPLICATION),
+    HID_LOGICAL_MIN8(0x00),
+    HID_LOGICAL_MAX16(0xFF, 0x00),
+    HID_REPORT_SIZE(8),
+    HID_REPORT_COUNT(KBP_USB_BODY_LEN),
+    KBP_USB_REPORT(KBP_USB_REPORT_STATUS),
+    KBP_USB_REPORT(KBP_USB_REPORT_CONNECTIVITY),
+    KBP_USB_REPORT(KBP_USB_REPORT_BATTERY),
+    HID_END_COLLECTION,
+};
+
+static const struct device *kbp_hid_dev;
+
+/* Static: the nRF USB device DMAs straight out of these, after the call that queues them. */
+static uint8_t tx_report[KBP_USB_REPORT_LEN];
+static uint8_t feature_report[KBP_USB_REPORT_LEN];
+
+static ATOMIC_DEFINE(pending, KBP_USB_REPORTS + 1);
+static atomic_t tx_busy;
+
+/* A report from the payload's current value; false if the payload isn't exposed. */
+static bool fill_report(uint8_t *report, uint8_t report_id) {
+    const uint8_t *data;
+    uint8_t len = kbp_snapshot(report_id, &data);
+    if (len == 0) {
+        return false;
+    }
+    if (len > KBP_USB_BODY_LEN - 1) {
+        len = KBP_USB_BODY_LEN - 1;
+        /* Cut a layer name at a character boundary, not inside a UTF-8 sequence. */
+        while (report_id == KBP_USB_REPORT_STATUS && len > 2 && (data[len] & 0xC0) == 0x80) {
+            len--;
+        }
+    }
+    memset(report, 0, KBP_USB_REPORT_LEN);
+    report[0] = report_id;
+    report[1] = len;
+    memcpy(&report[2], data, len);
+    return true;
+}
+
+static void send_work_cb(struct k_work *work) {
+    if (!zmk_usb_is_hid_ready()) {
+        /* A host that attaches later reads the feature reports instead. */
+        for (int id = 1; id <= KBP_USB_REPORTS; id++) {
+            atomic_clear_bit(pending, id);
+        }
+        return;
+    }
+    if (!atomic_cas(&tx_busy, 0, 1)) {
+        return; /* in_ready_cb resubmits once the current transfer is done */
+    }
+    for (int id = 1; id <= KBP_USB_REPORTS; id++) {
+        if (atomic_test_and_clear_bit(pending, id) && fill_report(tx_report, id)) {
+            int err = hid_int_ep_write(kbp_hid_dev, tx_report, sizeof(tx_report), NULL);
+            if (err == 0) {
+                return;
+            }
+            LOG_WRN("keybeacon.usb: report %d not sent (%d)", id, err);
+        }
+    }
+    atomic_set(&tx_busy, 0);
+}
+
+static K_WORK_DEFINE(send_work, send_work_cb);
+
+void kbp_usb_notify(uint8_t report_id) {
+    if (kbp_hid_dev == NULL || report_id < 1 || report_id > KBP_USB_REPORTS) {
+        return;
+    }
+    atomic_set_bit(pending, report_id);
+    k_work_submit(&send_work);
+}
+
+static void in_ready_cb(const struct device *dev) {
+    atomic_set(&tx_busy, 0);
+    k_work_submit(&send_work);
+}
+
+#define KBP_HID_REPORT_TYPE_FEATURE 0x03
+
+static int get_report_cb(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
+                         uint8_t **data) {
+    uint8_t type = setup->wValue >> 8;
+    uint8_t id = setup->wValue & 0xFF;
+    if (type != KBP_HID_REPORT_TYPE_FEATURE || !fill_report(feature_report, id)) {
+        return -ENOTSUP;
+    }
+    *data = feature_report;
+    *len = MIN(*len, (int32_t)sizeof(feature_report));
+    return 0;
+}
+
+static const struct hid_ops kbp_hid_ops = {
+    .get_report = get_report_cb,
+    .int_in_ready = in_ready_cb,
+};
+
+static int kbp_usb_init(void) {
+    const struct device *dev = device_get_binding(CONFIG_ZMK_KEYBEACON_USB_DEVICE);
+    if (dev == NULL) {
+        LOG_ERR("keybeacon.usb: no HID device %s", CONFIG_ZMK_KEYBEACON_USB_DEVICE);
+        return -ENODEV;
+    }
+    usb_hid_register_device(dev, kbp_report_desc, sizeof(kbp_report_desc), &kbp_hid_ops);
+    int err = usb_hid_init(dev);
+    if (err) {
+        LOG_ERR("keybeacon.usb: HID init failed (%d)", err);
+        return err;
+    }
+    kbp_hid_dev = dev;
+    return 0;
+}
+
+/* Before ZMK enables USB (ZMK_USB_INIT_PRIORITY), as every HID interface must be registered first. */
+SYS_INIT(kbp_usb_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

@@ -40,6 +40,27 @@ config ZMK_KEYBEACON_HOST_LINK
       Depends on CONNECTIVITY because a host needs AA2's active slot/output to
       make the comparison. See KBP 1.2 §14 (host-link context).
 
+config ZMK_KEYBEACON_SPLIT_DONGLE
+    bool "The central is a dongle: report peripherals 0 and 1 as the halves"
+    depends on ZMK_KEYBEACON && ZMK_SPLIT && ZMK_SPLIT_ROLE_CENTRAL
+    help
+      With a dongle as the central, both halves are peripherals, so the
+      left half's battery and link come from peripheral 0 and the right
+      half's from peripheral 1, instead of the central's own battery and an
+      always-online left half.
+
+config ZMK_KEYBEACON_USB
+    bool "Also report KBP over a vendor-defined USB HID interface"
+    depends on ZMK_KEYBEACON && ZMK_USB
+    help
+      Adds a second USB HID interface (usage page 0xFFAA, usage 0x44) that
+      carries the AA1-AA3 payloads, so a host on USB sees the keyboard's
+      state without a BLE link. Needs CONFIG_USB_HID_DEVICE_COUNT=2.
+
+config ZMK_KEYBEACON_USB_DEVICE
+    string "USB HID device for KBP"
+    depends on ZMK_KEYBEACON_USB
+    default "HID_1"
 
 config ZMK_KEYBEACON_ALLOW_INCOMPATIBLE_ZMK
     bool "Allow building against an incompatible ZMK revision (ADVANCED)"

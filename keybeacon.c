@@ -54,6 +54,12 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk/split/central.h>
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ESB_TRANSPORT)
+#include <zmk_split_esb/events/peripheral_link_changed.h>
+#endif
+
+#include "keybeacon_usb.h"
+
 /* ================================================================== */
 /* Service and characteristic UUIDs                                   */
 /* ================================================================== */
@@ -149,6 +155,15 @@ static void ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value) {}
 #else
 #  define KBP_PERIPHERAL_SLOT_COUNT 0
 #endif
+
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_SPLIT_DONGLE)
+BUILD_ASSERT(KBP_PERIPHERAL_SLOT_COUNT >= 2,
+             "ZMK_KEYBEACON_SPLIT_DONGLE needs two peripherals, the left and right halves");
+#endif
+
+/* ZMK's BLE split raises a 0 % battery event on disconnect, which the listeners below use as the
+ * link signal; zmk-split-esb has no such sentinel and reports links with its own event instead. */
+#define KBP_LINK_FROM_BATTERY !IS_ENABLED(CONFIG_ZMK_SPLIT_ESB_TRANSPORT)
 
 #if KBP_PERIPHERAL_SLOT_COUNT > 0
 struct peripheral_battery_slot {
@@ -248,10 +263,19 @@ static void conn_build_payload(uint8_t *buf) {
     profile_max = (uint8_t)ZMK_BLE_PROFILE_COUNT;
 
 #if IS_ENABLED(CONFIG_ZMK_SPLIT) && IS_ENABLED(CONFIG_ZMK_SPLIT_BLE)
+#  if IS_ENABLED(CONFIG_ZMK_KEYBEACON_SPLIT_DONGLE)
+    if (peripheral_slots[0].connected) {
+        split_link |= 0x01u;
+    }
+    if (peripheral_slots[1].connected) {
+        split_link |= 0x02u;
+    }
+#  else
     split_link |= 0x01u;
     if (peripheral_slots[0].connected) {
         split_link |= 0x02u;
     }
+#  endif
 #endif
 
     /*
@@ -318,7 +342,20 @@ static inline uint8_t kbp_clamp_percent(uint8_t v) {
     return (v == 255) ? 255 : MIN((uint8_t)100, v);
 }
 
+#if KBP_PERIPHERAL_SLOT_COUNT > 0
+static uint8_t peripheral_percent(int slot) {
+    return peripheral_slots[slot].last_seen_ms > 0 ? kbp_clamp_percent(peripheral_slots[slot].last_percent)
+                                                   : 255;
+}
+#endif
+
 static void batt_build_payload(uint8_t *buf) {
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_SPLIT_DONGLE)
+    /* The dongle's own battery is not a half's; the halves are peripherals 0 and 1. */
+    buf[0] = peripheral_percent(0);
+    buf[1] = peripheral_percent(1);
+    return;
+#endif
     buf[0] = kbp_clamp_percent(central_battery_percent);
 #if IS_ENABLED(CONFIG_ZMK_SPLIT)
 #  if KBP_PERIPHERAL_SLOT_COUNT > 0
@@ -336,11 +373,7 @@ static void batt_build_payload(uint8_t *buf) {
      * percent and "—" while the online dot stayed green, because the two
      * notifies crossed the TTL boundary at different wall-clock moments.
      */
-    if (peripheral_slots[0].last_seen_ms > 0) {
-        buf[1] = kbp_clamp_percent(peripheral_slots[0].last_percent);
-    } else {
-        buf[1] = 255;
-    }
+    buf[1] = peripheral_percent(0);
 #  else
     buf[1] = 255;
 #  endif
@@ -475,6 +508,7 @@ static void update_and_notify(void) {
     payload_len_cache = payload_len_buf;
 
     bt_gatt_notify(NULL, &keybeacon_svc.attrs[1], payload_cache, payload_len_cache);
+    kbp_usb_notify(KBP_USB_REPORT_STATUS);
 }
 
 static int keybeacon_cb(const zmk_event_t *eh) {
@@ -500,6 +534,7 @@ static void conn_update_and_notify(void) {
     memcpy(conn_payload_cache, conn_payload_buf, sizeof(conn_payload_cache));
     bt_gatt_notify(NULL, &keybeacon_svc.attrs[KBP_ATTR_AA2], conn_payload_cache,
                    sizeof(conn_payload_cache));
+    kbp_usb_notify(KBP_USB_REPORT_CONNECTIVITY);
 }
 
 static int conn_cb(const zmk_event_t *eh) {
@@ -511,7 +546,9 @@ static int conn_cb(const zmk_event_t *eh) {
          * with the real level on connect/notify — see the field comment on
          * peripheral_battery_slot. Track the link edge, not the value. */
         bool now_connected = pev->state_of_charge > 0;
-        peripheral_slots[pev->source].connected = now_connected;
+        if (KBP_LINK_FROM_BATTERY) {
+            peripheral_slots[pev->source].connected = now_connected;
+        }
         if (now_connected) {
             peripheral_slots[pev->source].last_percent = pev->state_of_charge;
             peripheral_slots[pev->source].last_seen_ms = k_uptime_get();
@@ -527,6 +564,21 @@ ZMK_SUBSCRIPTION(conn_listener, zmk_ble_active_profile_changed);
 ZMK_SUBSCRIPTION(conn_listener, zmk_endpoint_changed);
 #if IS_ENABLED(CONFIG_ZMK_SPLIT) && IS_ENABLED(CONFIG_ZMK_SPLIT_BLE)
 ZMK_SUBSCRIPTION(conn_listener, zmk_peripheral_battery_state_changed);
+#endif
+
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ESB_TRANSPORT) && KBP_PERIPHERAL_SLOT_COUNT > 0
+static int esb_link_cb(const zmk_event_t *eh) {
+    const struct zmk_split_esb_peripheral_link_changed *ev =
+        as_zmk_split_esb_peripheral_link_changed(eh);
+    if (ev != NULL && ev->source < KBP_PERIPHERAL_SLOT_COUNT) {
+        peripheral_slots[ev->source].connected = ev->connected;
+        conn_update_and_notify();
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(esb_link_listener, esb_link_cb);
+ZMK_SUBSCRIPTION(esb_link_listener, zmk_split_esb_peripheral_link_changed);
 #endif
 
 #endif /* CONFIG_ZMK_KEYBEACON_CONNECTIVITY */
@@ -550,6 +602,7 @@ static void batt_update_and_notify(bool event_driven) {
     batt_last_emit_ms = now;
     bt_gatt_notify(NULL, &keybeacon_svc.attrs[KBP_ATTR_AA3], batt_payload_cache,
                    sizeof(batt_payload_cache));
+    kbp_usb_notify(KBP_USB_REPORT_BATTERY);
 }
 
 static int batt_cb(const zmk_event_t *eh) {
@@ -564,7 +617,9 @@ static int batt_cb(const zmk_event_t *eh) {
         /* Idempotent — conn_cb may have already done this; writing the same
          * values again is harmless and keeps batt_cb self-contained. */
         bool now_connected = pev->state_of_charge > 0;
-        peripheral_slots[pev->source].connected = now_connected;
+        if (KBP_LINK_FROM_BATTERY) {
+            peripheral_slots[pev->source].connected = now_connected;
+        }
         if (now_connected) {
             peripheral_slots[pev->source].last_percent = pev->state_of_charge;
             peripheral_slots[pev->source].last_seen_ms = k_uptime_get();
@@ -590,6 +645,30 @@ static void batt_floor_work_cb(struct k_work *work) {
 }
 
 #endif /* CONFIG_ZMK_KEYBEACON_BATTERY */
+
+/* ================================================================== */
+/* Snapshots for the USB transport's feature reads (KBP over USB HID)  */
+/* ================================================================== */
+
+uint8_t kbp_snapshot(uint8_t report_id, const uint8_t **data) {
+    switch (report_id) {
+    case KBP_USB_REPORT_STATUS:
+        *data = payload_cache;
+        return payload_len_cache;
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_CONNECTIVITY)
+    case KBP_USB_REPORT_CONNECTIVITY:
+        *data = conn_payload_cache;
+        return sizeof(conn_payload_cache);
+#endif
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_BATTERY)
+    case KBP_USB_REPORT_BATTERY:
+        *data = batt_payload_cache;
+        return sizeof(batt_payload_cache);
+#endif
+    default:
+        return 0;
+    }
+}
 
 /* ================================================================== */
 /* Module init                                                        */
