@@ -58,6 +58,11 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk_split_esb/events/peripheral_link_changed.h>
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY) && IS_ENABLED(CONFIG_ZMK_WPM)
+#include <zmk/wpm.h>
+#include <zmk/events/wpm_state_changed.h>
+#endif
+
 #include "keybeacon_usb.h"
 
 /* ================================================================== */
@@ -78,6 +83,11 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_BATTERY)
 #define KEYBEACON_BATT_UUID \
     BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0xAA440AA3, 0xF5ED, 0x4C48, 0x84A1, 0x8062D20D3D55))
+#endif
+
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY)
+#define KEYBEACON_ACTIVITY_UUID \
+    BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0xAA440AA5, 0xF5ED, 0x4C48, 0x84A1, 0x8062D20D3D55))
 #endif
 
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_HOST_LINK)
@@ -439,6 +449,34 @@ static ssize_t link_slot_read(struct bt_conn *conn, const struct bt_gatt_attr *a
 #endif /* CONFIG_ZMK_KEYBEACON_HOST_LINK */
 
 /* ================================================================== */
+/* AA5 Activity characteristic (KBP 1.3): [wpm, layer_count]           */
+/* ================================================================== */
+
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY)
+
+static uint8_t activity_payload_cache[2];
+static uint8_t activity_payload_buf[2];
+
+static void activity_build_payload(uint8_t *buf) {
+#if IS_ENABLED(CONFIG_ZMK_WPM)
+    buf[0] = (uint8_t)CLAMP(zmk_wpm_get_state(), 0, 254);
+#else
+    buf[0] = 255; /* no WPM in this build */
+#endif
+    buf[1] = (uint8_t)MIN(ZMK_KEYMAP_LAYERS_LEN, 255);
+}
+
+static ssize_t activity_read(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                             uint16_t len, uint16_t offset) {
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, activity_payload_cache,
+                             sizeof(activity_payload_cache));
+}
+
+static void activity_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value) {}
+
+#endif /* CONFIG_ZMK_KEYBEACON_ACTIVITY */
+
+/* ================================================================== */
 /* GATT service definition — all characteristics in one block.         */
 /* The AA1 BT_GATT_CHARACTERISTIC + BT_GATT_CCC lines are preserved    */
 /* byte-for-byte from v1.0.0 to guarantee FR-G1 (KBP 1.0 regression).  */
@@ -472,6 +510,14 @@ BT_GATT_SERVICE_DEFINE(keybeacon_svc,
                            BT_GATT_CHRC_READ,
                            BT_GATT_PERM_READ,
                            link_slot_read, NULL, NULL),
+#endif
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY)
+    /* AA5 after AA4, so no earlier attribute index moves; notified by UUID. */
+    BT_GATT_CHARACTERISTIC(KEYBEACON_ACTIVITY_UUID,
+                           BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
+                           BT_GATT_PERM_READ,
+                           activity_read, NULL, NULL),
+    BT_GATT_CCC(activity_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 #endif
 );
 
@@ -647,6 +693,35 @@ static void batt_floor_work_cb(struct k_work *work) {
 #endif /* CONFIG_ZMK_KEYBEACON_BATTERY */
 
 /* ================================================================== */
+/* AA5 Activity update + notify + listener                             */
+/* ================================================================== */
+
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY)
+
+static void activity_update_and_notify(void) {
+    activity_build_payload(activity_payload_buf);
+    if (memcmp(activity_payload_buf, activity_payload_cache, sizeof(activity_payload_cache)) == 0) {
+        return;
+    }
+    memcpy(activity_payload_cache, activity_payload_buf, sizeof(activity_payload_cache));
+    bt_gatt_notify_uuid(NULL, KEYBEACON_ACTIVITY_UUID, keybeacon_svc.attrs, activity_payload_cache,
+                        sizeof(activity_payload_cache));
+    kbp_usb_notify(KBP_USB_REPORT_ACTIVITY);
+}
+
+#if IS_ENABLED(CONFIG_ZMK_WPM)
+static int activity_cb(const zmk_event_t *eh) {
+    activity_update_and_notify();
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(activity_listener, activity_cb);
+ZMK_SUBSCRIPTION(activity_listener, zmk_wpm_state_changed);
+#endif
+
+#endif /* CONFIG_ZMK_KEYBEACON_ACTIVITY */
+
+/* ================================================================== */
 /* Snapshots for the USB transport's feature reads (KBP over USB HID)  */
 /* ================================================================== */
 
@@ -665,6 +740,11 @@ uint8_t kbp_snapshot(uint8_t report_id, const uint8_t **data) {
         *data = batt_payload_cache;
         return sizeof(batt_payload_cache);
 #endif
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY)
+    case KBP_USB_REPORT_ACTIVITY:
+        *data = activity_payload_cache;
+        return sizeof(activity_payload_cache);
+#endif
     default:
         return 0;
     }
@@ -682,6 +762,9 @@ static int keybeacon_init(void) {
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_BATTERY)
     batt_build_payload(batt_payload_cache);
     k_work_schedule(&batt_floor_work, K_SECONDS(1));
+#endif
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY)
+    activity_build_payload(activity_payload_cache);
 #endif
     return 0;
 }

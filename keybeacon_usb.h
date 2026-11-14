@@ -2,7 +2,7 @@
  * Copyright (c) 2026 The TOTEM ZMK Contributors
  * SPDX-License-Identifier: MIT
  *
- * KBP over USB HID: the AA1-AA3 payloads on a vendor-defined HID interface, one report ID per
+ * KBP over USB HID: the AA1-AA3 and AA5 payloads on a vendor-defined HID interface, one report ID per
  * characteristic. An input report carries a payload when it changes (NOTIFY); a feature report
  * returns its current value (READ). See protocol/README.md §16 in the KeyBeacon app repository.
  */
@@ -15,6 +15,7 @@
 #define KBP_USB_REPORT_STATUS       1 /* AA1 */
 #define KBP_USB_REPORT_CONNECTIVITY 2 /* AA2 */
 #define KBP_USB_REPORT_BATTERY      3 /* AA3 */
+#define KBP_USB_REPORT_ACTIVITY     4 /* AA5 */
 
 /* Points data at the report's current payload and returns its length; 0 if not exposed. */
 uint8_t kbp_snapshot(uint8_t report_id, const uint8_t **data);
