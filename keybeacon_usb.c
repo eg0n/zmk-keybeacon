@@ -2,9 +2,9 @@
  * Copyright (c) 2026 The TOTEM ZMK Contributors
  * SPDX-License-Identifier: MIT
  *
- * KBP over USB HID (KBP 1.3 §16). Each report is the report ID and 15 bytes: the payload's
- * length, the payload, then zeros. That fits the HID interrupt endpoint's 16-byte packets, which
- * ZMK's keyboard interface shares, so the AA1 layer name is cut to 12 bytes here.
+ * KBP over USB HID (KBP 1.3 §16, 1.4 §17). Each report is the report ID and 15 bytes: the
+ * payload's length, the payload, then zeros. That fits the HID interrupt endpoint's 16-byte
+ * packets, which ZMK's keyboard interface shares, so layer names are cut to 12 bytes here.
  */
 
 #include <zephyr/kernel.h>
@@ -35,6 +35,7 @@ BUILD_ASSERT(KBP_USB_REPORT_LEN <= CONFIG_HID_INTERRUPT_EP_MPS,
 
 #define KBP_USB_REPORT(id)                                                                         \
     HID_REPORT_ID(id), HID_USAGE(id), HID_INPUT(0x02), HID_USAGE(id), HID_FEATURE(0x02)
+#define KBP_USB_FEATURE_REPORT(id) HID_REPORT_ID(id), HID_USAGE(id), HID_FEATURE(0x02)
 
 static const uint8_t kbp_report_desc[] = {
     HID_ITEM(HID_ITEM_TAG_USAGE_PAGE, HID_ITEM_TYPE_GLOBAL, 2),
@@ -50,6 +51,9 @@ static const uint8_t kbp_report_desc[] = {
     KBP_USB_REPORT(KBP_USB_REPORT_CONNECTIVITY),
     KBP_USB_REPORT(KBP_USB_REPORT_BATTERY),
     KBP_USB_REPORT(KBP_USB_REPORT_ACTIVITY),
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES)
+    KBP_USB_FEATURE_REPORT(KBP_USB_REPORT_LAYER_NAME),
+#endif
     HID_END_COLLECTION,
 };
 
@@ -72,7 +76,8 @@ static bool fill_report(uint8_t *report, uint8_t report_id) {
     if (len > KBP_USB_BODY_LEN - 1) {
         len = KBP_USB_BODY_LEN - 1;
         /* Cut a layer name at a character boundary, not inside a UTF-8 sequence. */
-        while (report_id == KBP_USB_REPORT_STATUS && len > 2 && (data[len] & 0xC0) == 0x80) {
+        bool named = report_id == KBP_USB_REPORT_STATUS || report_id == KBP_USB_REPORT_LAYER_NAME;
+        while (named && len > 2 && (data[len] & 0xC0) == 0x80) {
             len--;
         }
     }
@@ -136,8 +141,31 @@ static int get_report_cb(const struct device *dev, struct usb_setup_packet *setu
     return 0;
 }
 
+/* AA6's index: [length, layer_index], after the report ID if the host sends one. */
+static int set_report_cb(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
+                         uint8_t **data) {
+    uint8_t type = setup->wValue >> 8;
+    uint8_t id = setup->wValue & 0xFF;
+    if (!IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES) || type != KBP_HID_REPORT_TYPE_FEATURE ||
+        id != KBP_USB_REPORT_LAYER_NAME) {
+        return -ENOTSUP;
+    }
+    const uint8_t *body = *data;
+    int32_t body_len = *len;
+    if (body_len > 0 && body[0] == id) {
+        body++;
+        body_len--;
+    }
+    if (body_len < 2 || body[0] < 1) {
+        return -EINVAL;
+    }
+    kbp_select_layer_name(body[1]);
+    return 0;
+}
+
 static const struct hid_ops kbp_hid_ops = {
     .get_report = get_report_cb,
+    .set_report = set_report_cb,
     .int_in_ready = in_ready_cb,
 };
 

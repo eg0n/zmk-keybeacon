@@ -50,6 +50,15 @@ config ZMK_KEYBEACON_ACTIVITY
       when the ZMK tree raises zmk_caps_word_state_changed) and the host's
       Caps Lock LED (bit 1, with ZMK_HID_INDICATORS). Notified on change.
 
+config ZMK_KEYBEACON_LAYER_NAMES
+    bool "KeyBeacon 1.4: expose Layer Name characteristic (AA440AA6-…)"
+    depends on ZMK_KEYBEACON
+    default y
+    help
+      Let a host look up any layer's name from the keymap: it writes a layer
+      index, then reads [layer_index, layer_count, name]. Over USB this is
+      feature report 5 (SET_REPORT selects, GET_REPORT reads).
+
 config ZMK_KEYBEACON_SPLIT_DONGLE
     bool "The central is a dongle: report peripherals 0 and 1 as the halves"
     depends on ZMK_KEYBEACON && ZMK_SPLIT && ZMK_SPLIT_ROLE_CENTRAL
@@ -64,7 +73,7 @@ config ZMK_KEYBEACON_USB
     depends on ZMK_KEYBEACON && ZMK_USB
     help
       Adds a second USB HID interface (usage page 0xFFAA, usage 0x44) that
-      carries the AA1-AA3 and AA5 payloads, so a host on USB sees the keyboard's
+      carries the AA1-AA3, AA5 and AA6 payloads, so a host on USB sees the keyboard's
       state without a BLE link. Needs CONFIG_USB_HID_DEVICE_COUNT=2.
 
 config ZMK_KEYBEACON_USB_DEVICE

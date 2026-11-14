@@ -85,6 +85,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define KEYBEACON_BATT_UUID KBP_UUID(3)
 #define KEYBEACON_LINK_UUID KBP_UUID(4)
 #define KEYBEACON_ACTIVITY_UUID KBP_UUID(5)
+#define KEYBEACON_LAYER_NAME_UUID KBP_UUID(6)
 
 /* Attribute indexes for bt_gatt_notify: 0 service, 1-3 AA1, 4-6 AA2, then AA3 at 7, or at 4
  * without AA2. AA4 and AA5 come last, so they never move these; AA5 is notified by UUID. */
@@ -399,6 +400,47 @@ static void activity_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t v
 
 #endif /* CONFIG_ZMK_KEYBEACON_ACTIVITY */
 
+/* AA6 Layer Name (KBP 1.4): the host writes a layer index, then reads [layer_index, layer_count,
+ * name...] for it; an index past the last layer reads back with an empty name. */
+
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES)
+
+static uint8_t layer_name_index;
+static uint8_t layer_name_payload[PAYLOAD_HEADER_LEN + LAYER_NAME_MAX];
+
+static uint8_t layer_name_build_payload(void) {
+    layer_name_payload[0] = layer_name_index;
+    layer_name_payload[1] = (uint8_t)MIN(ZMK_KEYMAP_LAYERS_LEN, 255);
+    uint8_t name_len = 0;
+    if (layer_name_index < ZMK_KEYMAP_LAYERS_LEN) {
+        const char *name = zmk_keymap_layer_name(zmk_keymap_layer_index_to_id(layer_name_index));
+        if (name && name[0]) {
+            name_len = (uint8_t)strnlen(name, LAYER_NAME_MAX);
+            memcpy(layer_name_payload + PAYLOAD_HEADER_LEN, name, name_len);
+        }
+    }
+    return PAYLOAD_HEADER_LEN + name_len;
+}
+
+void kbp_select_layer_name(uint8_t index) { layer_name_index = index; }
+
+static ssize_t layer_name_read(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                               uint16_t len, uint16_t offset) {
+    uint8_t payload_len = layer_name_build_payload();
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, layer_name_payload, payload_len);
+}
+
+static ssize_t layer_name_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                                const void *buf, uint16_t len, uint16_t offset, uint8_t flags) {
+    if (offset != 0 || len < 1) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+    kbp_select_layer_name(((const uint8_t *)buf)[0]);
+    return len;
+}
+
+#endif /* CONFIG_ZMK_KEYBEACON_LAYER_NAMES */
+
 /* clang-format off */
 BT_GATT_SERVICE_DEFINE(keybeacon_svc,
     BT_GATT_PRIMARY_SERVICE(KEYBEACON_SERVICE_UUID),
@@ -423,6 +465,11 @@ BT_GATT_SERVICE_DEFINE(keybeacon_svc,
     BT_GATT_CHARACTERISTIC(KEYBEACON_ACTIVITY_UUID, BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
                            BT_GATT_PERM_READ, activity_read, NULL, NULL),
     BT_GATT_CCC(activity_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+#endif
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES)
+    BT_GATT_CHARACTERISTIC(KEYBEACON_LAYER_NAME_UUID, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE, layer_name_read,
+                           layer_name_write, NULL),
 #endif
 );
 /* clang-format on */
@@ -626,6 +673,11 @@ uint8_t kbp_snapshot(uint8_t report_id, const uint8_t **data) {
     case KBP_USB_REPORT_ACTIVITY:
         *data = activity_payload_cache;
         return sizeof(activity_payload_cache);
+#endif
+#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES)
+    case KBP_USB_REPORT_LAYER_NAME:
+        *data = layer_name_payload;
+        return layer_name_build_payload();
 #endif
     default:
         return 0;
