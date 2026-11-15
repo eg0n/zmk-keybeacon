@@ -15,6 +15,8 @@
 #include <zephyr/logging/log.h>
 #include <string.h>
 
+#include <zmk/event_manager.h>
+#include <zmk/events/usb_conn_state_changed.h>
 #include <zmk/usb.h>
 
 #include "keybeacon_usb.h"
@@ -66,6 +68,15 @@ static uint8_t feature_report[KBP_USB_REPORT_LEN];
 static ATOMIC_DEFINE(pending, KBP_USB_REPORTS + 1);
 static atomic_t tx_busy;
 
+/* How long a transfer may stay in flight before it is taken for lost. */
+#define KBP_USB_TX_TIMEOUT_MS 250
+
+static void send_work_cb(struct k_work *work);
+static void tx_timeout_cb(struct k_work *work);
+
+static K_WORK_DEFINE(send_work, send_work_cb);
+static K_WORK_DELAYABLE_DEFINE(tx_timeout_work, tx_timeout_cb);
+
 /* A report from the payload's current value; false if the payload isn't exposed. */
 static bool fill_report(uint8_t *report, uint8_t report_id) {
     const uint8_t *data;
@@ -94,24 +105,40 @@ static void send_work_cb(struct k_work *work) {
         for (int id = 1; id <= KBP_USB_REPORTS; id++) {
             atomic_clear_bit(pending, id);
         }
+        atomic_set(&tx_busy, 0);
+        return;
+    }
+    /* A suspended host takes nothing; usb_listener sends every report once it resumes. */
+    if (zmk_usb_get_status() == USB_DC_SUSPEND) {
         return;
     }
     if (!atomic_cas(&tx_busy, 0, 1)) {
         return; /* in_ready_cb resubmits once the current transfer is done */
     }
     for (int id = 1; id <= KBP_USB_REPORTS; id++) {
-        if (atomic_test_and_clear_bit(pending, id) && fill_report(tx_report, id)) {
-            int err = hid_int_ep_write(kbp_hid_dev, tx_report, sizeof(tx_report), NULL);
-            if (err == 0) {
-                return;
-            }
-            LOG_WRN("keybeacon.usb: report %d not sent (%d)", id, err);
+        if (!atomic_test_and_clear_bit(pending, id) || !fill_report(tx_report, id)) {
+            continue;
         }
+        int err = hid_int_ep_write(kbp_hid_dev, tx_report, sizeof(tx_report), NULL);
+        if (err) {
+            /* Most likely an earlier transfer is still queued: keep the report for a retry. */
+            LOG_DBG("keybeacon.usb: report %d not sent (%d)", id, err);
+            atomic_set_bit(pending, id);
+            atomic_set(&tx_busy, 0);
+        }
+        k_work_reschedule(&tx_timeout_work, K_MSEC(KBP_USB_TX_TIMEOUT_MS));
+        return;
     }
     atomic_set(&tx_busy, 0);
 }
 
-static K_WORK_DEFINE(send_work, send_work_cb);
+/* in_ready_cb never comes for a transfer the bus dropped, which would leave tx_busy set. */
+static void tx_timeout_cb(struct k_work *work) {
+    if (atomic_cas(&tx_busy, 1, 0)) {
+        LOG_WRN("keybeacon.usb: transfer timed out");
+    }
+    k_work_submit(&send_work);
+}
 
 void kbp_usb_notify(uint8_t report_id) {
     if (kbp_hid_dev == NULL || report_id < 1 || report_id > KBP_USB_REPORTS) {
@@ -125,6 +152,23 @@ static void in_ready_cb(const struct device *dev) {
     atomic_set(&tx_busy, 0);
     k_work_submit(&send_work);
 }
+
+/* A reset or replug drops a transfer in flight, and a host back from sleep has missed reports:
+ * on any change of USB state, start over and send them all. */
+static int usb_listener(const zmk_event_t *eh) {
+    if (kbp_hid_dev == NULL) {
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+    atomic_set(&tx_busy, 0);
+    for (int id = 1; id <= KBP_USB_REPORTS; id++) {
+        atomic_set_bit(pending, id);
+    }
+    k_work_submit(&send_work);
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(keybeacon_usb, usb_listener);
+ZMK_SUBSCRIPTION(keybeacon_usb, zmk_usb_conn_state_changed);
 
 #define KBP_HID_REPORT_TYPE_FEATURE 0x03
 
