@@ -19,8 +19,12 @@
 #define KBP_USB_REPORT_ACTIVITY 4     /* AA5 */
 #define KBP_USB_REPORT_LAYER_NAME 5   /* AA6, feature only */
 
-/* Points data at the report's current payload and returns its length; 0 if not exposed. */
-uint8_t kbp_snapshot(uint8_t report_id, const uint8_t **data);
+/* The longest payload: AA1 and AA6, two bytes and a 32-byte layer name. */
+#define KBP_PAYLOAD_MAX 34
+
+/* Copies the report's current payload into buf, which holds KBP_PAYLOAD_MAX bytes, and returns
+ * its length; 0 if not exposed. The copy is whole: never part old and part new. */
+uint8_t kbp_snapshot(uint8_t report_id, uint8_t *buf);
 
 /* Picks the layer whose name the AA6 payload carries. */
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES)

@@ -101,6 +101,10 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define PAYLOAD_HEADER_LEN 2
 #define LAYER_NAME_MAX 32
 #define PAYLOAD_MAX (PAYLOAD_HEADER_LEN + LAYER_NAME_MAX)
+BUILD_ASSERT(PAYLOAD_MAX <= KBP_PAYLOAD_MAX, "kbp_snapshot's buffer must hold any payload");
+
+/* The caches change in ZMK's event threads and are read from the USB stack's (kbp_snapshot). */
+static struct k_spinlock cache_lock;
 
 static uint8_t payload_cache[PAYLOAD_MAX];
 static uint8_t payload_len_cache;
@@ -406,17 +410,18 @@ static void activity_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t v
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES)
 
 static uint8_t layer_name_index;
-static uint8_t layer_name_payload[PAYLOAD_HEADER_LEN + LAYER_NAME_MAX];
 
-static uint8_t layer_name_build_payload(void) {
-    layer_name_payload[0] = layer_name_index;
-    layer_name_payload[1] = (uint8_t)MIN(ZMK_KEYMAP_LAYERS_LEN, 255);
+/* Into the caller's buffer of PAYLOAD_MAX bytes: BLE and USB reads can overlap. */
+static uint8_t layer_name_build_payload(uint8_t *buf) {
+    uint8_t index = layer_name_index;
+    buf[0] = index;
+    buf[1] = (uint8_t)MIN(ZMK_KEYMAP_LAYERS_LEN, 255);
     uint8_t name_len = 0;
-    if (layer_name_index < ZMK_KEYMAP_LAYERS_LEN) {
-        const char *name = zmk_keymap_layer_name(zmk_keymap_layer_index_to_id(layer_name_index));
+    if (index < ZMK_KEYMAP_LAYERS_LEN) {
+        const char *name = zmk_keymap_layer_name(zmk_keymap_layer_index_to_id(index));
         if (name && name[0]) {
             name_len = (uint8_t)strnlen(name, LAYER_NAME_MAX);
-            memcpy(layer_name_payload + PAYLOAD_HEADER_LEN, name, name_len);
+            memcpy(buf + PAYLOAD_HEADER_LEN, name, name_len);
         }
     }
     return PAYLOAD_HEADER_LEN + name_len;
@@ -426,8 +431,9 @@ void kbp_select_layer_name(uint8_t index) { layer_name_index = index; }
 
 static ssize_t layer_name_read(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
                                uint16_t len, uint16_t offset) {
-    uint8_t payload_len = layer_name_build_payload();
-    return bt_gatt_attr_read(conn, attr, buf, len, offset, layer_name_payload, payload_len);
+    uint8_t payload[PAYLOAD_MAX];
+    uint8_t payload_len = layer_name_build_payload(payload);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, payload, payload_len);
 }
 
 static ssize_t layer_name_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
@@ -501,8 +507,10 @@ static void update_and_notify(void) {
         return;
     }
 
-    memcpy(payload_cache, payload_buf, payload_len_buf);
-    payload_len_cache = payload_len_buf;
+    K_SPINLOCK(&cache_lock) {
+        memcpy(payload_cache, payload_buf, payload_len_buf);
+        payload_len_cache = payload_len_buf;
+    }
 
     bt_gatt_notify(NULL, &keybeacon_svc.attrs[1], payload_cache, payload_len_cache);
     kbp_usb_notify(KBP_USB_REPORT_STATUS);
@@ -526,7 +534,9 @@ static void conn_update_and_notify(void) {
     if (memcmp(conn_payload_buf, conn_payload_cache, sizeof(conn_payload_cache)) == 0) {
         return;
     }
-    memcpy(conn_payload_cache, conn_payload_buf, sizeof(conn_payload_cache));
+    K_SPINLOCK(&cache_lock) {
+        memcpy(conn_payload_cache, conn_payload_buf, sizeof(conn_payload_cache));
+    }
     bt_gatt_notify(NULL, &keybeacon_svc.attrs[KBP_ATTR_AA2], conn_payload_cache,
                    sizeof(conn_payload_cache));
     kbp_usb_notify(KBP_USB_REPORT_CONNECTIVITY);
@@ -577,7 +587,9 @@ static void batt_update_and_notify(bool event_driven) {
     if (!event_driven && (now - batt_last_emit_ms) < 1000) {
         return;
     }
-    memcpy(batt_payload_cache, batt_payload_buf, sizeof(batt_payload_cache));
+    K_SPINLOCK(&cache_lock) {
+        memcpy(batt_payload_cache, batt_payload_buf, sizeof(batt_payload_cache));
+    }
     batt_last_emit_ms = now;
     bt_gatt_notify(NULL, &keybeacon_svc.attrs[KBP_ATTR_AA3], batt_payload_cache,
                    sizeof(batt_payload_cache));
@@ -621,7 +633,9 @@ static void activity_update_and_notify(void) {
     if (memcmp(activity_payload_buf, activity_payload_cache, sizeof(activity_payload_cache)) == 0) {
         return;
     }
-    memcpy(activity_payload_cache, activity_payload_buf, sizeof(activity_payload_cache));
+    K_SPINLOCK(&cache_lock) {
+        memcpy(activity_payload_cache, activity_payload_buf, sizeof(activity_payload_cache));
+    }
     bt_gatt_notify_uuid(NULL, KEYBEACON_ACTIVITY_UUID, keybeacon_svc.attrs, activity_payload_cache,
                         sizeof(activity_payload_cache));
     kbp_usb_notify(KBP_USB_REPORT_ACTIVITY);
@@ -653,35 +667,48 @@ ZMK_SUBSCRIPTION(activity_listener, zmk_endpoint_changed);
 
 #endif /* CONFIG_ZMK_KEYBEACON_ACTIVITY */
 
-/* The current payloads, for the USB transport's feature reports. */
-uint8_t kbp_snapshot(uint8_t report_id, const uint8_t **data) {
+/* The current payloads, for the USB transport's reports. */
+uint8_t kbp_snapshot(uint8_t report_id, uint8_t *buf) {
+    const uint8_t *cache = NULL;
+    uint8_t len = 0;
+
     switch (report_id) {
     case KBP_USB_REPORT_STATUS:
-        *data = payload_cache;
-        return payload_len_cache;
+        cache = payload_cache;
+        break;
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_CONNECTIVITY)
     case KBP_USB_REPORT_CONNECTIVITY:
-        *data = conn_payload_cache;
-        return sizeof(conn_payload_cache);
+        cache = conn_payload_cache;
+        len = sizeof(conn_payload_cache);
+        break;
 #endif
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_BATTERY)
     case KBP_USB_REPORT_BATTERY:
-        *data = batt_payload_cache;
-        return sizeof(batt_payload_cache);
+        cache = batt_payload_cache;
+        len = sizeof(batt_payload_cache);
+        break;
 #endif
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY)
     case KBP_USB_REPORT_ACTIVITY:
-        *data = activity_payload_cache;
-        return sizeof(activity_payload_cache);
+        cache = activity_payload_cache;
+        len = sizeof(activity_payload_cache);
+        break;
 #endif
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES)
     case KBP_USB_REPORT_LAYER_NAME:
-        *data = layer_name_payload;
-        return layer_name_build_payload();
+        return layer_name_build_payload(buf);
 #endif
     default:
         return 0;
     }
+
+    K_SPINLOCK(&cache_lock) {
+        if (cache == payload_cache) {
+            len = payload_len_cache;
+        }
+        memcpy(buf, cache, len);
+    }
+    return len;
 }
 
 static int keybeacon_init(void) {

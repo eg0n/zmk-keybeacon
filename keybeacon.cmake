@@ -15,4 +15,8 @@ if(CONFIG_ZMK_KEYBEACON AND CONFIG_ZMK_BLE AND CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     zephyr_library_include_directories(${CMAKE_SOURCE_DIR}/include)
     zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/keybeacon.c)
     zephyr_library_sources_ifdef(CONFIG_ZMK_KEYBEACON_USB ${CMAKE_CURRENT_LIST_DIR}/keybeacon_usb.c)
+elseif(CONFIG_ZMK_KEYBEACON_USB)
+    # Kconfig allows it wherever there is USB, but nothing above was compiled.
+    message(WARNING "CONFIG_ZMK_KEYBEACON_USB is set, but KeyBeacon is only built for a split "
+                    "central with BLE: this build has no KBP USB interface.")
 endif()

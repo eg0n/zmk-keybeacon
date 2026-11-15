@@ -79,8 +79,8 @@ static K_WORK_DELAYABLE_DEFINE(tx_timeout_work, tx_timeout_cb);
 
 /* A report from the payload's current value; false if the payload isn't exposed. */
 static bool fill_report(uint8_t *report, uint8_t report_id) {
-    const uint8_t *data;
-    uint8_t len = kbp_snapshot(report_id, &data);
+    uint8_t data[KBP_PAYLOAD_MAX];
+    uint8_t len = kbp_snapshot(report_id, data);
     if (len == 0) {
         return false;
     }
