@@ -53,7 +53,7 @@ read by that fork's macOS app:
   same payloads, for a Mac that reaches the keyboard by USB. It needs
   `CONFIG_USB_HID_DEVICE_COUNT=2`.
 
-KBP 1.4 (protocol §17) adds the **Layer Name** characteristic `AA440AA6-…`: a host writes a layer
+KBP 1.3 (protocol §17) also adds the **Layer Name** characteristic `AA440AA6-…`: a host writes a layer
 index and reads back that layer's name and the layer count, so it can show every layer's name, not
 only the active one's. Over USB it is feature report 5. `CONFIG_ZMK_KEYBEACON_LAYER_NAMES=y`
 (default `y`).

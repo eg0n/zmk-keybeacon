@@ -404,7 +404,7 @@ static void activity_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t v
 
 #endif /* CONFIG_ZMK_KEYBEACON_ACTIVITY */
 
-/* AA6 Layer Name (KBP 1.4): the host writes a layer index, then reads [layer_index, layer_count,
+/* AA6 Layer Name (KBP 1.3): the host writes a layer index, then reads [layer_index, layer_count,
  * name...] for it; an index past the last layer reads back with an empty name. */
 
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES)
@@ -447,34 +447,36 @@ static ssize_t layer_name_write(struct bt_conn *conn, const struct bt_gatt_attr 
 
 #endif /* CONFIG_ZMK_KEYBEACON_LAYER_NAMES */
 
+/* Every characteristic, write and CCC needs an encrypted link (KBP 1.3 §8 rule 5): only a bonded
+ * host reads the keyboard's state, and hosts that type on it are bonded already. */
 /* clang-format off */
 BT_GATT_SERVICE_DEFINE(keybeacon_svc,
     BT_GATT_PRIMARY_SERVICE(KEYBEACON_SERVICE_UUID),
     BT_GATT_CHARACTERISTIC(KEYBEACON_CHRC_UUID, BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ, read_status, NULL, NULL),
-    BT_GATT_CCC(ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+                           BT_GATT_PERM_READ_ENCRYPT, read_status, NULL, NULL),
+    BT_GATT_CCC(ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_CONNECTIVITY)
     BT_GATT_CHARACTERISTIC(KEYBEACON_CONN_UUID, BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ, conn_read, NULL, NULL),
-    BT_GATT_CCC(conn_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+                           BT_GATT_PERM_READ_ENCRYPT, conn_read, NULL, NULL),
+    BT_GATT_CCC(conn_ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
 #endif
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_BATTERY)
     BT_GATT_CHARACTERISTIC(KEYBEACON_BATT_UUID, BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ, batt_read, NULL, NULL),
-    BT_GATT_CCC(batt_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+                           BT_GATT_PERM_READ_ENCRYPT, batt_read, NULL, NULL),
+    BT_GATT_CCC(batt_ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
 #endif
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_HOST_LINK)
     BT_GATT_CHARACTERISTIC(KEYBEACON_LINK_UUID, BT_GATT_CHRC_READ,
-                           BT_GATT_PERM_READ, link_slot_read, NULL, NULL),
+                           BT_GATT_PERM_READ_ENCRYPT, link_slot_read, NULL, NULL),
 #endif
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY)
     BT_GATT_CHARACTERISTIC(KEYBEACON_ACTIVITY_UUID, BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ, activity_read, NULL, NULL),
-    BT_GATT_CCC(activity_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+                           BT_GATT_PERM_READ_ENCRYPT, activity_read, NULL, NULL),
+    BT_GATT_CCC(activity_ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
 #endif
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_LAYER_NAMES)
     BT_GATT_CHARACTERISTIC(KEYBEACON_LAYER_NAME_UUID, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE, layer_name_read,
+                           BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, layer_name_read,
                            layer_name_write, NULL),
 #endif
 );

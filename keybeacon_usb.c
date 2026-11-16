@@ -2,7 +2,7 @@
  * Copyright (c) 2026 The TOTEM ZMK Contributors
  * SPDX-License-Identifier: MIT
  *
- * KBP over USB HID (KBP 1.3 §16, 1.4 §17). Each report is the report ID and 15 bytes: the
+ * KBP over USB HID (KBP 1.3 §16–17). Each report is the report ID and 15 bytes: the
  * payload's length, the payload, then zeros. That fits the HID interrupt endpoint's 16-byte
  * packets, which ZMK's keyboard interface shares, so layer names are cut to 12 bytes here.
  */
