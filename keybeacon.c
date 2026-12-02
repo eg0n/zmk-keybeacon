@@ -195,8 +195,8 @@ static void track_peripheral_battery(const zmk_event_t *eh) {
     ((IS_ENABLED(CONFIG_ZMK_SPLIT) && IS_ENABLED(CONFIG_ZMK_SPLIT_BLE)) ? 0x08u : 0u)
 #define KEYBEACON_CAP_HAS_OUT_ENDPOINT 0x10u
 
-/* The charging capabilities (0x20 left or overall, 0x40 right) are added per half once it has
- * reported, in conn_build_payload. */
+/* The charging capabilities (0x20 left or overall, 0x40 right) are added once a dongle's half
+ * reports charging, in conn_build_payload. */
 static const uint8_t keybeacon_cap_bits = KEYBEACON_CAP_IS_SPLIT | KEYBEACON_CAP_HAS_HOST_CONN |
                                           KEYBEACON_CAP_HAS_PROFILE | KEYBEACON_CAP_HAS_SPLIT_LINK |
                                           KEYBEACON_CAP_HAS_OUT_ENDPOINT;
@@ -252,18 +252,14 @@ static void conn_build_payload(uint8_t *buf) {
 
     uint8_t caps = keybeacon_cap_bits;
     uint8_t charging_flags = 0;
-#if KBP_ESB_CHARGING && KBP_PERIPHERAL_SLOT_COUNT > 0
-    /* Bit 0 is the left half and bit 1 the right: a dongle's slots 0 and 1, or a central left
-     * half's one peripheral as the right. */
-    for (int i = 0; i < KBP_PERIPHERAL_SLOT_COUNT; i++) {
-        int bit = IS_ENABLED(CONFIG_ZMK_KEYBEACON_SPLIT_DONGLE) ? i : i + 1;
-        if (bit > 1 || !peripheral_slots[i].charging_known) {
-            continue;
-        }
-        caps |= 0x20u << bit;
-        if (peripheral_slots[i].charging) {
-            charging_flags |= BIT(bit);
-        }
+#if KBP_ESB_CHARGING && IS_ENABLED(CONFIG_ZMK_KEYBEACON_SPLIT_DONGLE)
+    /* A dongle's halves: slot 0 is bit 0 (left), slot 1 bit 1 (right). Both capability bits are
+     * set once either half reports, as P-C5 allows the right's only with the left's. A central
+     * half reads no charger of its own, so only a dongle reports charging. */
+    if (peripheral_slots[0].charging_known || peripheral_slots[1].charging_known) {
+        caps |= 0x20u | 0x40u;
+        charging_flags = (peripheral_slots[0].charging ? BIT(0) : 0) |
+                         (peripheral_slots[1].charging ? BIT(1) : 0);
     }
 #endif
 
