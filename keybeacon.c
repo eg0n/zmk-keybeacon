@@ -54,6 +54,15 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ESB_TRANSPORT)
 #include <zmk_split_esb/events/peripheral_link_changed.h>
+/* Halves with a zmk,split-esb-charger line report charging, in zmk-split-esb versions that have
+ * this event. */
+#if __has_include(<zmk_split_esb/events/peripheral_charging_changed.h>)
+#include <zmk_split_esb/events/peripheral_charging_changed.h>
+#define KBP_ESB_CHARGING 1
+#endif
+#endif
+#ifndef KBP_ESB_CHARGING
+#define KBP_ESB_CHARGING 0
 #endif
 
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_ACTIVITY) && IS_ENABLED(CONFIG_ZMK_WPM)
@@ -152,6 +161,8 @@ struct peripheral_battery_slot {
     uint8_t last_percent;
     int64_t last_seen_ms; /* 0 until a level arrives */
     bool connected;
+    bool charging;
+    bool charging_known; /* it has reported charging at least once */
 };
 static struct peripheral_battery_slot peripheral_slots[KBP_PERIPHERAL_SLOT_COUNT];
 
@@ -184,7 +195,8 @@ static void track_peripheral_battery(const zmk_event_t *eh) {
     ((IS_ENABLED(CONFIG_ZMK_SPLIT) && IS_ENABLED(CONFIG_ZMK_SPLIT_BLE)) ? 0x08u : 0u)
 #define KEYBEACON_CAP_HAS_OUT_ENDPOINT 0x10u
 
-/* No charger sensing yet, so the charging capabilities stay off. */
+/* The charging capabilities (0x20 left or overall, 0x40 right) are added per half once it has
+ * reported, in conn_build_payload. */
 static const uint8_t keybeacon_cap_bits = KEYBEACON_CAP_IS_SPLIT | KEYBEACON_CAP_HAS_HOST_CONN |
                                           KEYBEACON_CAP_HAS_PROFILE | KEYBEACON_CAP_HAS_SPLIT_LINK |
                                           KEYBEACON_CAP_HAS_OUT_ENDPOINT;
@@ -238,6 +250,23 @@ static void conn_build_payload(uint8_t *buf) {
 #endif
 #endif
 
+    uint8_t caps = keybeacon_cap_bits;
+    uint8_t charging_flags = 0;
+#if KBP_ESB_CHARGING && KBP_PERIPHERAL_SLOT_COUNT > 0
+    /* Bit 0 is the left half and bit 1 the right: a dongle's slots 0 and 1, or a central left
+     * half's one peripheral as the right. */
+    for (int i = 0; i < KBP_PERIPHERAL_SLOT_COUNT; i++) {
+        int bit = IS_ENABLED(CONFIG_ZMK_KEYBEACON_SPLIT_DONGLE) ? i : i + 1;
+        if (bit > 1 || !peripheral_slots[i].charging_known) {
+            continue;
+        }
+        caps |= 0x20u << bit;
+        if (peripheral_slots[i].charging) {
+            charging_flags |= BIT(bit);
+        }
+    }
+#endif
+
     /* zmk_endpoints_selected() was renamed in ZMK 6e7e0de2; cmake/zmk_compat.cmake picks one. */
 #if defined(ZMK_KEYBEACON_HAS_LEGACY_ENDPOINT)
     struct zmk_endpoint_instance ep = zmk_endpoints_selected();
@@ -263,13 +292,13 @@ static void conn_build_payload(uint8_t *buf) {
         }
     }
 
-    buf[0] = keybeacon_cap_bits;
+    buf[0] = caps;
     buf[1] = host_state;
     buf[2] = profile_byte;
     buf[3] = profile_max;
     buf[4] = split_link;
     buf[5] = output_endpoint;
-    buf[6] = 0; /* charging_flags */
+    buf[6] = charging_flags;
     buf[7] = open_profiles;
 }
 
@@ -572,6 +601,22 @@ static int esb_link_cb(const zmk_event_t *eh) {
 
 ZMK_LISTENER(esb_link_listener, esb_link_cb);
 ZMK_SUBSCRIPTION(esb_link_listener, zmk_split_esb_peripheral_link_changed);
+#endif
+
+#if KBP_ESB_CHARGING && KBP_PERIPHERAL_SLOT_COUNT > 0
+static int esb_charging_cb(const zmk_event_t *eh) {
+    const struct zmk_split_esb_peripheral_charging_changed *ev =
+        as_zmk_split_esb_peripheral_charging_changed(eh);
+    if (ev != NULL && ev->source < KBP_PERIPHERAL_SLOT_COUNT) {
+        peripheral_slots[ev->source].charging = ev->charging;
+        peripheral_slots[ev->source].charging_known = true;
+        conn_update_and_notify();
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(esb_charging_listener, esb_charging_cb);
+ZMK_SUBSCRIPTION(esb_charging_listener, zmk_split_esb_peripheral_charging_changed);
 #endif
 
 #endif /* CONFIG_ZMK_KEYBEACON_CONNECTIVITY */

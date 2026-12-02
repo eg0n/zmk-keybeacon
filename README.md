@@ -49,6 +49,9 @@ read by that fork's macOS app:
 - **Dongles**: `CONFIG_ZMK_KEYBEACON_SPLIT_DONGLE=y` reports peripherals 0 and 1 as the left and
   right halves. With [zmk-split-esb](https://github.com/eg0n/zmk-split-esb) the links come from its
   link event.
+- **Charging**: with zmk-split-esb, a half that has a `zmk,split-esb-charger` line reports charging,
+  filling Connectivity's `charging_flags` (bit 0 left, bit 1 right) and its capability bit once it
+  has reported.
 - **USB**: `CONFIG_ZMK_KEYBEACON_USB=y` adds a vendor HID interface (usage page `0xFFAA`) with the
   same payloads, for a Mac that reaches the keyboard by USB. It needs
   `CONFIG_USB_HID_DEVICE_COUNT=2`.
